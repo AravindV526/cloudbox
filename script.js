@@ -1,0 +1,17 @@
+const URL_BASE = 'https://ecguvpdmroofxxrvyzwc.supabase.co';
+const KEY = 'sb_publishable_-0gzbXfdIIkKGgjV1nMMPQ_MIKm2t4i';
+const db = window.supabase.createClient(URL_BASE, KEY);
+const bucket = db.storage.from('cloudbox');
+const $ = id => document.getElementById(id);
+let user = null;
+function status(message, error=false){ $('status').textContent=message; $('status').style.color=error?'#b91c1c':'#166534'; }
+function check(result){if(result.error) throw result.error; return result.data;}
+async function run(button, action){if(button) button.disabled=true;try{await action();}catch(e){status(e.message||String(e),true);}finally{if(button)button.disabled=false;}}
+function size(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(2)+' MB';}
+async function display(session){user=session?.user||null;$('login').hidden=!!user;$('dashboard').hidden=!user;$('files').replaceChildren();if(user){$('account').textContent=user.email;await list();}}
+$('loginForm').onsubmit=e=>{e.preventDefault();run(e.submitter,async()=>{const data=check(await db.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value}));$('password').value='';await display(data.session);status('Signed in.');});};
+$('logout').onclick=e=>run(e.currentTarget,async()=>{check(await db.auth.signOut());await display(null);status('Signed out.');});
+$('uploadForm').onsubmit=e=>{e.preventDefault();run(e.submitter,async()=>{if(!user)throw Error('Sign in first.');const file=$('file').files[0];if(!file||file.size>10*1024*1024)throw Error('Choose a file of at most 10 MB.');const name=crypto.randomUUID()+'_'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_').slice(0,150);status('Uploading…');check(await bucket.upload(user.id+'/'+name,file,{upsert:false}));$('file').value='';await list();status('Uploaded to cloud.');});};
+async function list(){if(!user)return;const id=user.id;let all=[];for(let offset=0;;offset+=100){const data=check(await bucket.list(id,{limit:100,offset,sortBy:{column:'name',order:'asc'}}));all.push(...data.filter(f=>f.id));if(data.length<100)break;}if(user?.id!==id)return;$('files').replaceChildren();$('usage').textContent=all.length+' files · '+size(all.reduce((n,f)=>n+(f.metadata?.size||0),0));if(!all.length)$('files').textContent='No files yet.';for(const f of all){const name=f.name.replace(/^[a-f0-9-]{36}_/,'');const row=document.createElement('div');row.className='file';const label=document.createElement('span');label.textContent=name+' · '+size(f.metadata?.size||0);row.append(label);for(const action of ['Download','Delete']){const b=document.createElement('button');b.textContent=action;if(action==='Delete')b.className='danger';b.onclick=()=>run(b,async()=>{if(user?.id!==id)return;const path=id+'/'+f.name;if(action==='Delete'){if(!confirm('Permanently delete '+name+'?'))return;check(await bucket.remove([path]));await list();status('File deleted.');}else{const blob=check(await bucket.download(path));const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);status('Download started.');}});row.append(b);}$('files').append(row);}}
+$('refresh').onclick=e=>run(e.currentTarget,async()=>{await list();status('Files refreshed.');});
+run(null,async()=>{const data=check(await db.auth.getSession());await display(data.session);});
